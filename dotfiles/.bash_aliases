@@ -291,14 +291,21 @@ with_package_lock_retry() {
 	done
 }
 
+# Output passes through tee, so debconf and conffile prompts would hang unseen.
+# Take package defaults and keep locally changed configuration files.
 apt_get() {
 	# apt update does not honour the dpkg lock timeout.
-	with_package_lock_retry sudo env LC_ALL=C apt-get -o DPkg::Lock::Timeout=5 "$@"
+	with_package_lock_retry sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=5 \
+		-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
+}
+
+dpkg_configure_pending() {
+	with_package_lock_retry sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a
 }
 
 function apt_upgrader() {
 	print_function_name
-	with_package_lock_retry sudo env LC_ALL=C dpkg --configure -a || return
+	dpkg_configure_pending || return
 	apt_get update || return
 	apt_get full-upgrade -y || return
 	apt_get autoremove -y

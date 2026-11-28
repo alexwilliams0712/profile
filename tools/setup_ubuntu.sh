@@ -46,7 +46,7 @@ copy_dotfiles() {
 	copy_shared_dotfiles
 }
 install_apt_packages() {
-	with_package_lock_retry sudo env LC_ALL=C dpkg --configure -a
+	dpkg_configure_pending
 	apt_get update
 	local fuse_package=libfuse2
 	if apt-cache show libfuse2t64 >/dev/null 2>&1; then
@@ -131,7 +131,7 @@ install_apt_packages() {
 		zlib1g-dev
 
 	sudo systemctl disable postgresql.service
-	with_package_lock_retry sudo env LC_ALL=C YES=yes /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
+	with_package_lock_retry sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive YES=yes /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh
 	apt_get install -y postgresql-18
 	sudo systemctl enable systemd-timesyncd
 	sudo systemctl start systemd-timesyncd
@@ -761,37 +761,26 @@ install_obsidian() {
 	github_install_deb "https://github.com/obsidianmd/obsidian-releases/releases/download/v${version}/obsidian_${version}_amd64.deb"
 }
 
-install_battery_monitor() {
+# Installs the latest amd64 .deb that one of Alex's repositories publishes.
+install_own_deb() {
+	local name="$1" version
 	if [ "$ARCHITECTURE" = "arm64" ]; then
-		log "battery-monitor .deb not available for arm64, skipping"
+		log "$name .deb not available for arm64, skipping"
 		return 0
 	fi
-	local version
-	version=$(github_latest_tag "alexwilliams0712/battery-monitor") || return 1
+	version=$(github_latest_tag "alexwilliams0712/$name") || return 1
 	version="${version#v}"
-	if [ "$(dpkg-query -W -f='${Version}' battery-monitor 2>/dev/null)" = "${version}-1" ]; then
-		log "battery-monitor ${version} already installed, skipping"
+	if [ "$(dpkg-query -W -f='${Version}' "$name" 2>/dev/null)" = "${version}-1" ]; then
+		log "$name ${version} already installed, skipping"
 		return 0
 	fi
-	log "Downloading battery-monitor ${version}"
-	github_install_deb "https://github.com/alexwilliams0712/battery-monitor/releases/download/v${version}/battery-monitor_${version}-1_amd64.deb"
+	log "Downloading $name ${version}"
+	github_install_deb "https://github.com/alexwilliams0712/$name/releases/download/v${version}/${name}_${version}-1_amd64.deb"
 }
 
-install_token_monitor() {
-	if [ "$ARCHITECTURE" = "arm64" ]; then
-		log "token-monitor .deb not available for arm64, skipping"
-		return 0
-	fi
-	local version
-	version=$(github_latest_tag "alexwilliams0712/token-monitor") || return 1
-	version="${version#v}"
-	if [ "$(dpkg-query -W -f='${Version}' token-monitor 2>/dev/null)" = "${version}-1" ]; then
-		log "token-monitor ${version} already installed, skipping"
-		return 0
-	fi
-	log "Downloading token-monitor ${version}"
-	github_install_deb "https://github.com/alexwilliams0712/token-monitor/releases/download/v${version}/token-monitor_${version}-1_amd64.deb"
-}
+install_battery_monitor() { install_own_deb battery-monitor; }
+
+install_token_monitor() { install_own_deb token-monitor; }
 
 install_aws_cli() (
 	local install_dir
