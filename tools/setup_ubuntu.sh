@@ -777,6 +777,22 @@ install_battery_monitor() {
 	github_install_deb "https://github.com/alexwilliams0712/battery-monitor/releases/download/v${version}/battery-monitor_${version}-1_amd64.deb"
 }
 
+install_token_monitor() {
+	if [ "$ARCHITECTURE" = "arm64" ]; then
+		log "token-monitor .deb not available for arm64, skipping"
+		return 0
+	fi
+	local version
+	version=$(github_latest_tag "alexwilliams0712/token-monitor") || return 1
+	version="${version#v}"
+	if [ "$(dpkg-query -W -f='${Version}' token-monitor 2>/dev/null)" = "${version}-1" ]; then
+		log "token-monitor ${version} already installed, skipping"
+		return 0
+	fi
+	log "Downloading token-monitor ${version}"
+	github_install_deb "https://github.com/alexwilliams0712/token-monitor/releases/download/v${version}/token-monitor_${version}-1_amd64.deb"
+}
+
 install_aws_cli() (
 	local install_dir
 	install_dir=$(mktemp -d)
@@ -922,6 +938,7 @@ main() {
 		install_redis_insight
 		install_obsidian
 		install_battery_monitor
+		install_token_monitor
 		install_ai
 		apt_upgrader
 	)

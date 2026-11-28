@@ -594,6 +594,17 @@ EOF
 	log "If the menu bar shows no devices, allow battery-monitor in Privacy & Security > Input Monitoring"
 }
 
+install_token_monitor() {
+	local repo=alexwilliams0712/token-monitor version
+	version=$(github_latest_tag "$repo") || return 1
+	if [ "$("$HOME/.local/bin/token-monitor" --version 2>/dev/null)" = "${version#v}" ]; then
+		log "token-monitor ${version#v} already installed, skipping"
+		return 0
+	fi
+	# The release's own installer fetches the universal binary and registers the LaunchAgent.
+	curl -fsSL "https://raw.githubusercontent.com/$repo/$version/install-macos.sh" | bash
+}
+
 main() {
 	# A fresh mac needs CLT before git can read the existing identity. On a
 	# configured mac, collect the two optional values first, then check updates.
@@ -622,6 +633,7 @@ main() {
 		install_webtools
 		install_syncthing
 		install_battery_monitor
+		install_token_monitor
 		install_ai
 	)
 	local setup_steps=(
