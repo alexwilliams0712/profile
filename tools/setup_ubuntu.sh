@@ -772,10 +772,28 @@ install_own_deb() {
 	version="${version#v}"
 	if [ "$(dpkg-query -W -f='${Version}' "$name" 2>/dev/null)" = "${version}-1" ]; then
 		log "$name ${version} already installed, skipping"
+		pgrep -x "$name" >/dev/null || start_tray_app "$name"
 		return 0
 	fi
 	log "Downloading $name ${version}"
-	github_install_deb "https://github.com/alexwilliams0712/$name/releases/download/v${version}/${name}_${version}-1_amd64.deb"
+	github_install_deb "https://github.com/alexwilliams0712/$name/releases/download/v${version}/${name}_${version}-1_amd64.deb" || return
+	start_tray_app "$name"
+}
+
+# XDG autostart only launches tray apps at login, so (re)start them in the running desktop.
+# The user manager holds the desktop environment, which an SSH run lacks.
+start_tray_app() {
+	local name="$1"
+	local -a session_env
+	mapfile -t session_env < <(systemctl --user show-environment 2>/dev/null |
+		grep -E '^(DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS)=')
+	if ! printf '%s\n' "${session_env[@]}" | grep -qE '^(WAYLAND_)?DISPLAY='; then
+		log "No desktop session; $name starts at next login"
+		return 0
+	fi
+	pkill -x "$name" || true
+	env "${session_env[@]}" setsid -f "$name" >/dev/null 2>&1 </dev/null
+	log "Started $name"
 }
 
 install_battery_monitor() { install_own_deb battery-monitor; }
