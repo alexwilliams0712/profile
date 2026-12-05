@@ -819,12 +819,14 @@ install_aws_cli() (
 	aws --version
 )
 
+# The script's own apt-get is not sudo's direct child, so a terminal stop
+# (SIGTTOU) is never resumed and setup hangs. Give it no terminal to touch.
 run_apt_installer() (
 	local installer
 	installer=$(mktemp) || return
 	trap 'rm -f "$installer"' EXIT
 	curl -fsSL "$1" -o "$installer" || return
-	with_package_lock_retry sudo env LC_ALL=C "$2" "$installer"
+	with_package_lock_retry sudo env LC_ALL=C DEBIAN_FRONTEND=noninteractive "$2" "$installer" </dev/null
 )
 
 install_node() {
