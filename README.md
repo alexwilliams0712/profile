@@ -2,14 +2,16 @@
 
 ## Usage
 
-This will first determine if its being run on MacOs or Linux, pull the latest version and then run the required script depending on OS
-Run:
+Run setup as your normal user on macOS or Ubuntu 24.04 or later.
 
 ```bash
-$ cd ~
-$ git clone https://github.com/alexwilliams0712/profile.git
-$ source setup_entry.sh
+git clone https://github.com/alexwilliams0712/profile.git
+cd profile
+source setup_entry.sh
 ```
+
+Setup configures the current machine and advances a clean `main` checkout to
+the latest version when it can fast-forward.
 
 Setup output is stored privately at
 `${XDG_STATE_HOME:-$HOME/.local/state}/profile/setup/latest.log`. Override the

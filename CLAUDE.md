@@ -20,16 +20,8 @@ local commits and other branches are preserved. It then dispatches to
 An interactive run over SSH outside tmux or screen asks for confirmation first,
 because package upgrades can restart `sshd` or `tailscaled` and drop the session.
 
-On repeat installs, an interactive run offers the other machines in the
-Syncthing-shared `~/dotfiles/tmux_ai/hosts` list. Choosing any starts
-`setup_remote.sh`: one tmux window with this machine on the left and each chosen
-machine on the right, all running in parallel. Each remote run uses its own tmux
-session, so package upgrades cannot cut it off. If an upgrade restarts
-tailscaled or sshd, the pane reconnects to that session. `PROFILE_SETUP_LOCAL_ONLY=1`
-disables the offer, and the fan-out sets it so runs never offer machines again.
-The fan-out also sets `PROFILE_SETUP_NO_SHELL=1`, so a successful pane closes
-instead of starting a login shell; failed panes stay open for their errors.
-The session ends once every run succeeds, and a rerun clears a finished one.
+Setup runs on the current machine. Set `PROFILE_SETUP_NO_SHELL=1` to return
+to the caller after a successful run.
 
 Ubuntu binary installers target amd64 and arm64; individual upstream applications
 may support only amd64 and report that limitation. Espanso selects the X11 or
@@ -59,12 +51,11 @@ Set `PROFILE_SETUP_LOG_DIR` to an absolute path to override the directory.
 Logs and their parent directory are mode `600` and `700` respectively.
 Treat them as private and never commit them.
 
-Interactive runs keep the step plan visible in a grid above the overall bar.
-Pending steps show 0%, the active step animates, successful steps show 100%,
-and failures stay marked. Small terminals fall back to the active step and
-overall bar. Detailed output scrolls above the display and remains in the
-private log. Administrator prompts stay in the foreground; non-interactive
-runs retain plain output.
+Interactive runs show the active step and elapsed time alongside overall
+progress. Larger terminals also show a checklist with the state of each step.
+Command output scrolls above the display and is recorded in the private log.
+Administrator prompts stay in the foreground. Runs without a terminal report
+step outcomes in plain text.
 
 Each platform's `main` defines its executable function plan. The shared runner
 records failed functions and continues with the remaining steps.
@@ -76,8 +67,8 @@ again; never cache or broker the administrator password in setup code.
 ## Linting Shell Scripts
 
 ```bash
-shellcheck tools/setup_macos.sh tools/setup_ubuntu.sh tools/common.sh tools/macos_helpers.sh setup_entry.sh setup_remote.sh
-shfmt -d tools/setup_macos.sh tools/setup_ubuntu.sh tools/common.sh tools/macos_helpers.sh setup_entry.sh setup_remote.sh
+shellcheck -x tools/setup_macos.sh tools/setup_ubuntu.sh tools/common.sh tools/macos_helpers.sh tools/progress.sh setup_entry.sh
+shfmt -d tools/setup_macos.sh tools/setup_ubuntu.sh tools/common.sh tools/macos_helpers.sh tools/progress.sh setup_entry.sh
 ```
 
 ## Architecture
@@ -93,7 +84,8 @@ then the entry point starts the replacement login shell.
 
 - **`tools/common.sh`** — Shared functions: `run_function()` (error-handling wrapper), `handle_error()`, `log()`, `collect_user_input()`, `set_git_config()`, and shared installers used by both OS scripts (e.g. `install_pyenv()`, `install_rust()`, `install_ai()`). `install_ai()` installs the AI CLIs cross-platform: Claude Code and Codex via their official native curl installers, and Gemini CLI via npm (no native installer exists, so npm is the only non-Homebrew path). Every setup function is wrapped with `run_function` so failures are collected and reported at the end without aborting.
 - **`tools/setup_macos.sh`** — macOS setup. Installs Homebrew, runs `brew bundle` from `tools/Brewfile`, sets Homebrew's bash 5+ as default shell, configures pyenv (Python 3.14), rustup, node, go, Docker, VS Code, Espanso, Tailscale, Terraform, and AI tools (via the shared `install_ai()` in `common.sh`). Copies dotfiles to `$HOME`. Uses `set -e` and `set -o pipefail`.
-- **`tools/setup_ubuntu.sh`** — Ubuntu/Linux setup. Same workflow using apt/aptitude instead of Homebrew. Configures Terminator instead of iTerm2.
+- **`tools/setup_ubuntu.sh`** — Ubuntu setup. Installs packages with APT and configures Terminator.
+- **`tools/progress.sh`** — Shared terminal progress display. Writes the interactive footer to the controlling terminal, separately from the setup log.
 - **`tools/Brewfile`** — Declarative Homebrew package manifest (formulae, casks, Mac App Store apps).
 - **`dotfiles/.bash_aliases`** — ~1,150 lines of shell functions and aliases covering git, Docker, Kubernetes, AWS, Python, Rust, system utilities. Sourced by `.bashrc`.
 - **`dotfiles/.bashrc`** — Bash shell config (history, colors, pyenv init, prompt). Sources `.bash_aliases`.

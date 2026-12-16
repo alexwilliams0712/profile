@@ -138,36 +138,24 @@ install_apt_packages() {
 	sudo timedatectl set-ntp true
 }
 
-install_slack() {
-	# Only handle x86_64 / amd64
-	if [ "$ARCHITECTURE" = "arm64" ]; then
-		echo "Skipping Slack install on arm64."
+install_slack() (
+	if [ "$ARCHITECTURE" = arm64 ]; then
+		log "Slack .deb is unavailable for arm64, skipping"
 		return 0
 	fi
-	local DOWNLOAD_PAGE="https://slack.com/downloads/instructions/linux?ddl=1&build=deb"
-	log "Fetching Slack download page..."
-	local SLACK_DEB_URL
-	SLACK_DEB_URL="$(
-		curl -fsSL "$DOWNLOAD_PAGE" |
-			grep -oE 'https://downloads\.slack-edge\.com/desktop-releases/linux/x64/[^"]+\.deb' |
-			head -n1
-	)"
-	if [ -z "$SLACK_DEB_URL" ]; then
-		log "ERROR: Could not find Slack .deb URL on $DOWNLOAD_PAGE" >&2
+	local download_page="https://slack.com/downloads/instructions/linux?ddl=1&build=deb"
+	local page deb_url install_dir
+	page=$(curl -fsSL "$download_page")
+	if ! deb_url=$(grep -oE 'https://downloads\.slack-edge\.com/desktop-releases/linux/x64/[^"]+\.deb' <<<"$page" | sed -n '1p'); then
+		log "Could not find Slack .deb URL on $download_page" >&2
 		return 1
 	fi
-	log "Detected Slack package: $SLACK_DEB_URL"
-	# Download to a temp file
-	local TMP_DEB
-	TMP_DEB="$(mktemp /tmp/slack-desktop-XXXXXX.deb)"
-	log "Downloading Slack to $TMP_DEB..."
-	wget -q -O "$TMP_DEB" "$SLACK_DEB_URL"
-	log "Installing / upgrading Slack..."
-	apt_get install -y "$TMP_DEB"
-	log "Cleaning up..."
-	rm -f "$TMP_DEB"
-	log "Slack install/upgrade complete."
-}
+	log "Downloading Slack from $deb_url"
+	install_dir=$(mktemp -d)
+	trap 'rm -rf "$install_dir"' EXIT
+	wget -q -O "$install_dir/slack.deb" "$deb_url"
+	apt_get install -y "$install_dir/slack.deb"
+)
 
 ssh_stuff() {
 	sudo systemctl enable fail2ban
@@ -335,9 +323,6 @@ install_1password() (
 	sudo mv 1password-*/* /opt/1Password/
 	sudo /opt/1Password/after-install.sh
 
-	# Clean up downloaded files
-	sudo rm -f 1password-latest.tar.gz 1password-latest.tar.gz.sig
-
 	# Verify installation
 	if command -v 1password >/dev/null 2>&1; then
 		log "1Password installed successfully"
@@ -348,7 +333,7 @@ install_1password() (
 	fi
 )
 
-install_speedtest() {
+install_speedtest() (
 	# Ookla's packagecloud repo lags Ubuntu releases, so install the static binary directly.
 	if [ "$ARCHITECTURE" = "arm64" ]; then
 		local arch="aarch64"
@@ -358,12 +343,12 @@ install_speedtest() {
 	local url="https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-${arch}.tgz"
 	local tmp
 	tmp="$(mktemp -d)"
+	trap 'rm -rf "$tmp"' EXIT
 	log "Downloading Ookla speedtest CLI ($arch)"
 	curl -fsSL "$url" | tar xz -C "$tmp"
 	sudo install -m 0755 "$tmp/speedtest" /usr/local/bin/speedtest
-	rm -rf "$tmp"
 	speedtest --version | head -1
-}
+)
 
 install_go() (
 	local arch go_arch page archive install_dir
@@ -389,8 +374,7 @@ install_go() (
 		sudo rm -rf /usr/local/go
 		sudo mv "$install_dir/go" /usr/local/go
 	fi
-	export PATH="/usr/local/go/bin:$PATH"
-	install_go_tools
+	PATH="/usr/local/go/bin:$PATH" install_go_tools
 )
 
 install_jetbrains_toolbox() {
@@ -910,7 +894,6 @@ install_font() (
 	wget https://github.com/ryanoasis/nerd-fonts/releases/download/v3.2.1/FiraCode.zip -O FiraCode.zip
 	unzip -o FiraCode.zip -d ~/.local/share/fonts
 	fc-cache -fv
-	rm -f FiraCode.zip
 )
 
 webinstalls() {
