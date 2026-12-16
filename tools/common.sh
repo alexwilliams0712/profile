@@ -1,6 +1,9 @@
 #!/bin/bash
 # Shared functions used by both setup_macos.sh and setup_ubuntu.sh
 
+# shellcheck source=tools/progress.sh
+source "$PROFILE_DIR/tools/progress.sh"
+
 export DEFAULT_PYTHON_VERSION="3.14.5"
 
 handle_error() {
@@ -48,13 +51,9 @@ run_sudo() {
 	if sudo_command -n -v 2>/dev/null; then
 		sudo_command -n "$@"
 	else
-		# The spinner would redraw over the password prompt, and callers often
-		# discard stdout, so stop it and prompt on a clear line above the grid.
-		setup_progress_stop_spinner
-		if [ "${SETUP_PROGRESS_PINNED:-0}" -eq 1 ]; then
-			setup_progress_write "\033[$((SETUP_PROGRESS_ROWS - SETUP_PROGRESS_FOOTER_ROWS));1H\n"
-		fi
-		sudo_command -p $'\033[1;38;2;217;162;75m>>> Setup paused: enter the administrator password for %u:\033[0m ' "$@"
+		# Keep the renderer off the terminal until the password prompt has finished.
+		setup_progress_stop_refresh
+		sudo_command -p 'Setup paused. Enter the administrator password for %u: ' "$@"
 	fi
 }
 
@@ -62,410 +61,14 @@ log() {
 	echo -e "$(date '+%Y-%m-%d %H:%M:%S') - $1"
 }
 
-SETUP_PROGRESS_CURRENT=0
-SETUP_PROGRESS_TOTAL=0
-SETUP_PROGRESS_FAILED=0
-SETUP_PROGRESS_ENABLED=0
-SETUP_PROGRESS_PINNED=0
-SETUP_PROGRESS_SPINNER_PID=""
-SETUP_PROGRESS_STARTED=0
-SETUP_PROGRESS_STEP_STARTED=0
-SETUP_PROGRESS_STEP_LABEL=""
-SETUP_PROGRESS_STEP_STATE=run
-SETUP_PROGRESS_STEPS=()
-SETUP_PROGRESS_STATES=()
-SETUP_PROGRESS_TIMES=()
-SETUP_PROGRESS_FOOTER_ROWS=2
-SETUP_PROGRESS_GRID_COLUMNS=0
-SETUP_PROGRESS_CELL_WIDTH=0
-SETUP_PROGRESS_ROWS=0
-SETUP_PROGRESS_COLUMNS=0
-SETUP_PROGRESS_LABEL_WIDTH=28
-SETUP_PROGRESS_BAR_WIDTH=24
-SETUP_PROGRESS_BLUE=""
-SETUP_PROGRESS_GREEN=""
-SETUP_PROGRESS_RED=""
-SETUP_PROGRESS_MUTED=""
-SETUP_PROGRESS_RESET=""
-
-setup_progress_start() {
-	SETUP_PROGRESS_STEPS=("$@")
-	SETUP_PROGRESS_STATES=()
-	SETUP_PROGRESS_TIMES=()
-	SETUP_PROGRESS_CURRENT=0
-	SETUP_PROGRESS_TOTAL=$#
-	SETUP_PROGRESS_FAILED=0
-	SETUP_PROGRESS_ENABLED=0
-	SETUP_PROGRESS_PINNED=0
-	SETUP_PROGRESS_SPINNER_PID=""
-	SETUP_PROGRESS_STARTED=$SECONDS
-	SETUP_PROGRESS_BLUE=""
-	SETUP_PROGRESS_GREEN=""
-	SETUP_PROGRESS_RED=""
-	SETUP_PROGRESS_MUTED=""
-	SETUP_PROGRESS_RESET=""
-
-	# The entry point may update itself before launching this script, leaving its
-	# old in-memory code unable to pass the terminal through on that first run.
-	if [ "$SETUP_PROGRESS_TOTAL" -gt 0 ] &&
-		[ "${TERM:-dumb}" != dumb ] &&
-		{ : </dev/tty >/dev/tty; } 2>/dev/null; then
-		PROFILE_SETUP_OUTPUT_TTY=1
-		SETUP_PROGRESS_ENABLED=1
-	fi
-	if [ "$SETUP_PROGRESS_ENABLED" -eq 1 ] && [ -z "${NO_COLOR:-}" ]; then
-		SETUP_PROGRESS_BLUE=$'\033[38;2;108;142;168m'
-		SETUP_PROGRESS_GREEN=$'\033[38;2;155;179;150m'
-		SETUP_PROGRESS_RED=$'\033[38;2;237;158;152m'
-		SETUP_PROGRESS_MUTED=$'\033[38;2;106;102;94m'
-		SETUP_PROGRESS_RESET=$'\033[0m'
-	fi
-}
-
-setup_progress_write() {
-	printf '%b' "$@" >/dev/tty 2>/dev/null || true
-}
-
-setup_progress_read_dimensions() {
-	local size rows columns label_width=28 bar_width=24
-
-	size="$(stty size </dev/tty 2>/dev/null)" || return 1
-	rows=${size%% *}
-	columns=${size##* }
-	case "$rows:$columns" in
-	*[!0-9:]* | :* | *:) return 1 ;;
-	esac
-	SETUP_PROGRESS_ROWS=$rows
-	SETUP_PROGRESS_COLUMNS=$columns
-	if [ "$rows" -lt 5 ] || [ "$columns" -lt 46 ]; then
-		return 1
-	fi
-	if [ "$columns" -lt 78 ]; then
-		label_width=20
-		bar_width=$((columns - label_width - 26))
-		if [ "$bar_width" -lt 8 ]; then
-			label_width=$((label_width - 8 + bar_width))
-			bar_width=8
-		fi
-	fi
-	SETUP_PROGRESS_GRID_COLUMNS=$(((SETUP_PROGRESS_TOTAL + rows - 5) / (rows - 4)))
-	SETUP_PROGRESS_FOOTER_ROWS=2
-	if [ "$SETUP_PROGRESS_GRID_COLUMNS" -gt 0 ] &&
-		[ $((columns / SETUP_PROGRESS_GRID_COLUMNS)) -ge 40 ]; then
-		SETUP_PROGRESS_CELL_WIDTH=$((columns / SETUP_PROGRESS_GRID_COLUMNS))
-		SETUP_PROGRESS_FOOTER_ROWS=$(((SETUP_PROGRESS_TOTAL + SETUP_PROGRESS_GRID_COLUMNS - 1) / SETUP_PROGRESS_GRID_COLUMNS + 1))
-	else
-		SETUP_PROGRESS_GRID_COLUMNS=0
-	fi
-	SETUP_PROGRESS_LABEL_WIDTH=$label_width
-	SETUP_PROGRESS_BAR_WIDTH=$bar_width
-}
-
-setup_progress_clear_footer() {
-	local rows=$1 height=${2:-$SETUP_PROGRESS_FOOTER_ROWS} row
-
-	for ((row = rows - height + 1; row <= rows; row++)); do
-		[ "$row" -gt 0 ] && setup_progress_write "\033[${row};1H"$'\033[2K'
-	done
-}
-
-setup_progress_apply_pin() {
-	local output_row=$((SETUP_PROGRESS_ROWS - SETUP_PROGRESS_FOOTER_ROWS))
-
-	setup_progress_write $'\033[r'
-	setup_progress_clear_footer "$SETUP_PROGRESS_ROWS"
-	setup_progress_write "\033[1;${output_row}r\033[${output_row};1H"
-	SETUP_PROGRESS_PINNED=1
-}
-
-setup_progress_pin() {
-	setup_progress_read_dimensions || return 1
-	setup_progress_apply_pin
-}
-
-setup_progress_restore() {
-	local step_row=$((SETUP_PROGRESS_ROWS - SETUP_PROGRESS_FOOTER_ROWS + 1))
-
-	if [ "$SETUP_PROGRESS_PINNED" -ne 1 ]; then
-		return
-	fi
-	setup_progress_write $'\033[r'
-	setup_progress_clear_footer "$SETUP_PROGRESS_ROWS"
-	setup_progress_write "\033[${step_row};1H"
-	SETUP_PROGRESS_PINNED=0
-}
-
-setup_progress_refresh_dimensions() {
-	local old_rows=$SETUP_PROGRESS_ROWS old_height=$SETUP_PROGRESS_FOOTER_ROWS
-	local old_columns=$SETUP_PROGRESS_COLUMNS
-
-	if ! setup_progress_read_dimensions; then
-		setup_progress_write $'\033[r'
-		setup_progress_clear_footer "$old_rows" "$old_height"
-		setup_progress_clear_footer "$SETUP_PROGRESS_ROWS"
-		if [ "$SETUP_PROGRESS_ROWS" -ge 2 ]; then
-			setup_progress_write "\033[$((SETUP_PROGRESS_ROWS - 1));1H"
-		fi
-		SETUP_PROGRESS_PINNED=0
-		SETUP_PROGRESS_ENABLED=0
-		return 1
-	fi
-	if [ "$old_rows" -ne "$SETUP_PROGRESS_ROWS" ] ||
-		[ "$old_columns" -ne "$SETUP_PROGRESS_COLUMNS" ]; then
-		setup_progress_write $'\033[r'
-		setup_progress_clear_footer "$old_rows" "$old_height"
-		setup_progress_apply_pin
-	fi
-}
-
-setup_progress_line() {
-	local kind=$1 state=$2 tick=${3:-0} elapsed=${4:-$((SECONDS - SETUP_PROGRESS_STEP_STARTED))}
-	local width=$SETUP_PROGRESS_BAR_WIDTH pulse_width=5 ix filled=0 position=0
-	local label=${SETUP_PROGRESS_STEP_LABEL//_/ }
-	local colour="$SETUP_PROGRESS_BLUE" icon="●" suffix
-	local bar="" bar_colour char timer padded_label percent=0
-
-	if [ "$kind" = overall ]; then
-		elapsed=$((SECONDS - SETUP_PROGRESS_STARTED))
-		label=Overall
-		icon="◆"
-		filled=$((SETUP_PROGRESS_CURRENT * width / SETUP_PROGRESS_TOTAL))
-		percent=$((SETUP_PROGRESS_CURRENT * 100 / SETUP_PROGRESS_TOTAL))
-		if [ "$SETUP_PROGRESS_CURRENT" -eq "$SETUP_PROGRESS_TOTAL" ]; then
-			state=ok
-			[ "$SETUP_PROGRESS_FAILED" -ne 0 ] && state=fail
-		fi
-	elif [ "$state" = run ]; then
-		position=$((tick % ((width - pulse_width) * 2)))
-		if [ "$position" -gt $((width - pulse_width)) ]; then
-			position=$(((width - pulse_width) * 2 - position))
-		fi
-	fi
-	case "$state" in
-	pending)
-		colour="$SETUP_PROGRESS_MUTED"
-		icon="○"
-		;;
-	ok)
-		colour="$SETUP_PROGRESS_GREEN"
-		icon="✓"
-		filled=$width
-		;;
-	fail)
-		colour="$SETUP_PROGRESS_RED"
-		icon="✗"
-		filled=$width
-		;;
-	esac
-	for ((ix = 0; ix < width; ix++)); do
-		bar_colour="$SETUP_PROGRESS_MUTED"
-		char="─"
-		if { [ "$kind" = overall ] && [ "$ix" -lt "$filled" ]; } ||
-			{ [ "$kind" = step ] && { [ "$state" = ok ] || [ "$state" = fail ]; }; } ||
-			{ [ "$kind" = step ] && [ "$state" = run ] && [ "$ix" -ge "$position" ] && [ "$ix" -lt $((position + pulse_width)) ]; }; then
-			bar_colour="$colour"
-			char="━"
-		fi
-		bar="${bar}${bar_colour}${char}"
-	done
-	printf -v timer '%d:%02d:%02d' \
-		$((elapsed / 3600)) \
-		$(((elapsed % 3600) / 60)) $((elapsed % 60))
-	if [ "$kind" = overall ]; then
-		printf -v suffix '%3d%% %d/%d %s' "$percent" "$SETUP_PROGRESS_CURRENT" \
-			"$SETUP_PROGRESS_TOTAL" "$timer"
-	elif [ "$state" = pending ]; then
-		suffix="  0%"
-	elif [ "$state" = run ]; then
-		suffix=$timer
-	elif [ "$state" = ok ]; then
-		suffix="100% $timer"
-	else
-		suffix="FAIL $timer"
-	fi
-	if [ "$kind" = step ] && [ "${SETUP_PROGRESS_COMPACT:-0}" -eq 1 ]; then
-		case "$state" in
-		run) suffix=" ..." ;;
-		ok) suffix="100%" ;;
-		fail) suffix="FAIL" ;;
-		esac
-	fi
-	printf -v padded_label "%-${SETUP_PROGRESS_LABEL_WIDTH}.${SETUP_PROGRESS_LABEL_WIDTH}s" "$label"
-	printf -v SETUP_PROGRESS_LINE '  %b%s%b %b%s%b %s%b %s' \
-		"$colour" "$icon" "$SETUP_PROGRESS_RESET" "$colour" "$padded_label" \
-		"$SETUP_PROGRESS_RESET" "$bar" "$SETUP_PROGRESS_RESET" "$suffix"
-}
-
-setup_progress_render() {
-	local tick=${1:-0} ix row column elapsed state output=$'\0337'
-	local label_width=$SETUP_PROGRESS_LABEL_WIDTH bar_width=$SETUP_PROGRESS_BAR_WIDTH
-	local step_row=$((SETUP_PROGRESS_ROWS - SETUP_PROGRESS_FOOTER_ROWS + 1))
-	local SETUP_PROGRESS_STEP_LABEL=$SETUP_PROGRESS_STEP_LABEL
-	local SETUP_PROGRESS_LABEL_WIDTH=$SETUP_PROGRESS_LABEL_WIDTH
-	local SETUP_PROGRESS_BAR_WIDTH=$SETUP_PROGRESS_BAR_WIDTH
-	local SETUP_PROGRESS_COMPACT=0
-
-	if [ "$SETUP_PROGRESS_GRID_COLUMNS" -gt 0 ]; then
-		SETUP_PROGRESS_COMPACT=1
-		SETUP_PROGRESS_LABEL_WIDTH=22
-		SETUP_PROGRESS_BAR_WIDTH=$((SETUP_PROGRESS_CELL_WIDTH - 32))
-		[ "$SETUP_PROGRESS_BAR_WIDTH" -gt 24 ] && SETUP_PROGRESS_BAR_WIDTH=24
-		for ((row = step_row; row < SETUP_PROGRESS_ROWS; row++)); do
-			output+="\033[${row};1H"$'\033[2K'
-		done
-		for ((ix = 0; ix < SETUP_PROGRESS_TOTAL; ix++)); do
-			SETUP_PROGRESS_STEP_LABEL=${SETUP_PROGRESS_STEPS[ix]}
-			state=${SETUP_PROGRESS_STATES[ix]:-pending}
-			elapsed=${SETUP_PROGRESS_TIMES[ix]:-0}
-			[ "$state" = run ] && elapsed=$((SECONDS - SETUP_PROGRESS_STEP_STARTED))
-			setup_progress_line step "$state" "$tick" "$elapsed"
-			row=$((step_row + ix / SETUP_PROGRESS_GRID_COLUMNS))
-			column=$((1 + (ix % SETUP_PROGRESS_GRID_COLUMNS) * SETUP_PROGRESS_CELL_WIDTH))
-			output+="\033[${row};${column}H${SETUP_PROGRESS_LINE}"
-		done
-	else
-		setup_progress_line step "$SETUP_PROGRESS_STEP_STATE" "$tick"
-		output+="\033[${step_row};1H"$'\033[2K'"${SETUP_PROGRESS_LINE}"
-	fi
-	SETUP_PROGRESS_LABEL_WIDTH=$label_width
-	SETUP_PROGRESS_BAR_WIDTH=$bar_width
-	setup_progress_line overall run
-	setup_progress_write "${output}\033[${SETUP_PROGRESS_ROWS};1H"$'\033[2K'"${SETUP_PROGRESS_LINE}"$'\0338'
-}
-
-setup_progress_begin_step() {
-	local parent_pid=$$
-
-	if [ "$SETUP_PROGRESS_ENABLED" -ne 1 ]; then
-		return 1
-	fi
-	if [ "$SETUP_PROGRESS_PINNED" -ne 1 ] && ! setup_progress_pin; then
-		SETUP_PROGRESS_ENABLED=0
-		return 1
-	fi
-	SETUP_PROGRESS_STEP_LABEL=$1
-	SETUP_PROGRESS_STEP_STARTED=$SECONDS
-	SETUP_PROGRESS_STEP_STATE=run
-	SETUP_PROGRESS_STATES[SETUP_PROGRESS_CURRENT]=run
-	setup_progress_render 0
-	(
-		local tick=0 stopping=0
-		# Finish the current frame on TERM, so the cursor is always restored.
-		trap 'stopping=1' TERM
-		while [ "$stopping" -eq 0 ] && kill -0 "$parent_pid" 2>/dev/null; do
-			sleep 0.2
-			tick=$((tick + 1))
-			if [ $((tick % 5)) -eq 0 ]; then
-				setup_progress_refresh_dimensions || exit 0
-			fi
-			setup_progress_render "$tick"
-		done
-	) </dev/null >/dev/null 2>&1 &
-	SETUP_PROGRESS_SPINNER_PID=$!
-}
-
-setup_progress_stop_spinner() {
-	if [ -z "$SETUP_PROGRESS_SPINNER_PID" ]; then
-		return
-	fi
-	kill "$SETUP_PROGRESS_SPINNER_PID" 2>/dev/null || true
-	wait "$SETUP_PROGRESS_SPINNER_PID" 2>/dev/null || true
-	# A step subshell cannot wait for its parent's spinner, so poll instead.
-	while kill -0 "$SETUP_PROGRESS_SPINNER_PID" 2>/dev/null; do
-		sleep 0.05
-	done
-	SETUP_PROGRESS_SPINNER_PID=""
-}
-
-setup_progress_complete_step() {
-	local label=$1
-	local exit_code=$2
-	local state=ok
-
-	setup_progress_stop_spinner
-	if [ "$exit_code" -ne 0 ]; then
-		SETUP_PROGRESS_FAILED=$((SETUP_PROGRESS_FAILED + 1))
-		state=fail
-	fi
-	SETUP_PROGRESS_STEP_LABEL=$label
-	SETUP_PROGRESS_STEP_STATE=$state
-	SETUP_PROGRESS_STATES[SETUP_PROGRESS_CURRENT]=$state
-	SETUP_PROGRESS_TIMES[SETUP_PROGRESS_CURRENT]=$((SECONDS - SETUP_PROGRESS_STEP_STARTED))
-	SETUP_PROGRESS_CURRENT=$((SETUP_PROGRESS_CURRENT + 1))
-	if setup_progress_refresh_dimensions; then
-		setup_progress_render
-		setup_progress_line step "$state"
-		printf '%s\n' "$SETUP_PROGRESS_LINE"
-	else
-		setup_step_message "$state" "$label"
-	fi
-}
-
-setup_progress_pause() {
-	setup_progress_stop_spinner
-	setup_progress_restore
-}
-
-setup_progress_finish() {
-	local step_row
-	local overall_line
-
-	setup_progress_stop_spinner
-	if [ "$SETUP_PROGRESS_PINNED" -eq 1 ]; then
-		setup_progress_refresh_dimensions || true
-	fi
-	if [ "$SETUP_PROGRESS_PINNED" -eq 1 ]; then
-		setup_progress_line overall run
-		overall_line=$SETUP_PROGRESS_LINE
-		if [ "${PROFILE_SETUP_DEFER_PROGRESS_FINISH:-0}" = 1 ]; then
-			setup_progress_render
-			SETUP_PROGRESS_ENABLED=0
-			return
-		fi
-		step_row=$((SETUP_PROGRESS_ROWS - SETUP_PROGRESS_FOOTER_ROWS + 1))
-		setup_progress_write $'\033[r'
-		setup_progress_clear_footer "$SETUP_PROGRESS_ROWS"
-		setup_progress_write "\033[${step_row};1H${overall_line}"$'\n'
-	fi
-	SETUP_PROGRESS_PINNED=0
-	SETUP_PROGRESS_ENABLED=0
-}
-
-setup_progress_interrupt() {
-	local status=$1
-	PROFILE_SETUP_DEFER_PROGRESS_FINISH=0
-	setup_progress_finish
-	exit "$status"
-}
-
-setup_progress_install_traps() {
-	trap 'setup_progress_finish; stop_sudo_keepalive' EXIT
-	trap 'setup_progress_interrupt 129' HUP
-	trap 'setup_progress_interrupt 130' INT
-	trap 'setup_progress_interrupt 143' TERM
-}
-
 setup_step_message() {
-	local state=$1
-	local label=$2
-	local colour=""
-	local reset=""
-	local message=">>> $label"
+	local state=$1 label=$2
 
 	case "$state" in
-	ok) message="<<< $label done" ;;
-	fail) message="FAIL $label" ;;
+	start) printf '>>> %s\n' "$label" ;;
+	ok) printf '<<< %s done\n' "$label" ;;
+	fail) printf 'FAIL %s\n' "$label" ;;
 	esac
-	if { [ -t 1 ] || [ "${PROFILE_SETUP_OUTPUT_TTY:-0}" = 1 ]; } &&
-		[ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
-		reset=$'\033[0m'
-		case "$state" in
-		start) colour=$'\033[38;2;108;142;168m' ;;
-		ok) colour=$'\033[38;2;155;179;150m' ;;
-		fail) colour=$'\033[38;2;237;158;152m' ;;
-		esac
-	fi
-	printf '%b%s%b\n' "$colour" "$message" "$reset"
 }
 
 run_functions() {
@@ -515,7 +118,6 @@ setup_tool_path() {
 run_function() {
 	local func_name=$1 exit_code=0
 	local had_errexit=0
-	local progress_enabled=0
 
 	# Calling a function directly from `cmd || ...` disables errexit for every
 	# command in that function. Run it in a subshell instead so the first
@@ -526,9 +128,7 @@ run_function() {
 	*e*) had_errexit=1 ;;
 	esac
 
-	if setup_progress_begin_step "$func_name"; then
-		progress_enabled=1
-	fi
+	setup_progress_begin_step
 	setup_step_message start "$func_name"
 
 	set +e
@@ -539,6 +139,7 @@ run_function() {
 		trap 'handle_error $LINENO' ERR
 		# Earlier steps install these tools in subprocesses; refresh their PATH.
 		setup_tool_path
+		# A running older entry point may still reserve descriptor 9 for progress.
 		if [ "${PROFILE_SETUP_PROGRESS_FD:-}" = 9 ] && [ -t 9 ]; then
 			"$func_name" 9>&-
 		else
@@ -553,9 +154,8 @@ run_function() {
 	if [ "$exit_code" -ne 0 ]; then
 		failed_functions+=("$func_name")
 	fi
-	if [ "$progress_enabled" -eq 1 ]; then
-		setup_progress_complete_step "$func_name" "$exit_code"
-	elif [ "$exit_code" -ne 0 ]; then
+	setup_progress_complete_step "$exit_code"
+	if [ "$exit_code" -ne 0 ]; then
 		setup_step_message fail "$func_name"
 	else
 		setup_step_message ok "$func_name"

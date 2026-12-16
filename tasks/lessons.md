@@ -7,10 +7,9 @@ Update this file whenever a correction reveals a rule worth keeping.
 
 Interactive progress must stay separate from the private log. Keep the whole
 step plan visible when terminal space permits, including pending and completed
-steps. Use an indeterminate state when an active function exposes no measurable
-progress, and reserve measured percentages for the overall function count. Suspend
-or isolate animation so foreground prompts cannot be overwritten, and retain
-plain output when no terminal is available.
+steps. Show a status marker for each step and a single overall indicator based
+on the completed step count. Keep foreground prompts readable and retain plain
+output when no terminal is available.
 
 A self-updating run can combine an old entry point in memory with new platform
 scripts on disk. Shared terminal features must not rely solely on state exported

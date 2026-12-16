@@ -1,3 +1,25 @@
+# Clean up local setup and terminal progress
+
+- [x] Audit tracked setup, shell and release code for obsolete paths and verifiable defects.
+- [x] Remove multi-machine orchestration and document local setup.
+- [x] Replace per-step bars with a responsive checklist and a single progress indicator.
+- [x] Verify installer plans, terminal behaviour, logging and shell compatibility.
+- [x] Review the integrated diff and record the results.
+
+## Review
+
+- Setup runs on the current machine. The shared display shows a live step
+  timer, a checklist when space permits and one overall progress indicator.
+- Repaired Bash and Zsh login paths, removed the unused iTerm2 profile,
+  tightened the version workflow to merged PRs targeting `main`, and made
+  temporary Ubuntu downloads clean up after failed installs.
+- Bash 3.2 and Bash 5 syntax, Zsh syntax, ShellCheck, shfmt and whitespace
+  checks pass. Isolated runs verified prompts, failure continuation, terminal
+  resize and interrupt recovery, private logs, shell startup, installer cleanup
+  and version bump rules. The platform installer plans match merged `main`.
+- Independent review found and verified the causes of a resize cleanup edge
+  and an alias reload error. Local regressions pass for both fixes.
+
 # Repair pyenv setup on externally managed Python hosts
 
 - [x] Detect and replace an incomplete pinned pyenv installation.

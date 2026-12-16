@@ -1,70 +1,36 @@
 name: Deploy New Profile
 on:
   pull_request:
-    types:
-      - closed
+    types: [closed]
 jobs:
   deploy:
+    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
     steps:
-
-      - name: Check if PR is merged
-        continue-on-error: false
-        if: github.event.pull_request.merged == true
-        run: echo 'PR is merged'
-
-      - name: Checkout Code
-        uses: actions/checkout@v3
+      - name: Check out main
+        uses: actions/checkout@v7
         with:
+          ref: main
           token: ${{ secrets.DEPLOY_USER_PAT }}
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
-        with:
-          node-version: 14
-
-      - name: Installs
+      - name: Bump profile version
         run: |
-          npm install -g semver @actions/github
-
-      - name: Get PR labels
-        id: pr-labels
-        uses: joerick/pr-labels-action@v1.0.7
-      
-      - name: Bump version
-        id: bump-version
-        run: |
+          version=0.0.0
           if [ -f "VERSION" ]; then
             version=$(cat VERSION)
-          else
-            version="0.0.0"
-            echo $version > VERSION
           fi
-          echo "Current version is $version"
-          ver=$(cat VERSION)
-          labels="${{ steps.pr-labels.outputs.labels }}"
-          echo "Labels: $labels"
-          if echo "$labels" | grep -q "major"; then
-              NEW_VERSION=$(semver -i major $ver)
-          elif echo "$labels" | grep -q "minor"; then
-              NEW_VERSION=$(semver -i minor $ver)
-          else
-              NEW_VERSION=$(semver -i patch $ver)
-          fi
-          export NEW_VERSION
-          echo "New version is $NEW_VERSION"
-          echo $NEW_VERSION > VERSION
-          echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
+          release=$(jq -r '
+            [.pull_request.labels[].name] |
+            if index("major") then "major"
+            elif index("minor") then "minor"
+            else "patch"
+            end
+          ' "$GITHUB_EVENT_PATH")
+          version=$(npx --yes semver -i "$release" "$version")
+          printf '%s\n' "$version" > VERSION
 
-        env:
-            NEW_VERSION: ${{ steps.bump-version.outputs.version }}
-          
-      - name: Commit and push version to Github
-        run: |
-          git config --global user.email "alexwilliams0712@hotmail.com"
-          git config --global user.name "alexwilliams0712"
-          git add .
-          git commit -m "Bump version to ${{ steps.bump-version.outputs.version }}"
-          git push https://x-access-token:${{ secrets.DEPLOY_USER_PAT }}@github.com/${{ github.repository }}.git
-          git checkout main
-          git pull
+          git config user.email "alexwilliams0712@hotmail.com"
+          git config user.name "alexwilliams0712"
+          git add -- VERSION
+          git commit -m "Bump version to $version"
+          git push origin main

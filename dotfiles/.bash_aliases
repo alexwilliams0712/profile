@@ -60,7 +60,7 @@ alias ..='cd ..'
 alias ...='cd ../..'
 alias ....='cd ../../..'
 alias bk='cd $OLDPWD'
-alias ppath='IFS=:; for i in $PATH; do echo $i; done; unset IFS'
+alias ppath='printf "%s\n" "$PATH" | tr ":" "\n"'
 
 print_function_name() {
 	log "\033[1;36mExecuting function: ${FUNCNAME[1]}\033[0m"

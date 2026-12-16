@@ -89,14 +89,6 @@ profile_setup_run() {
 profile_setup_main() {
 	local repo_dir
 	repo_dir="$(cd -- "$(dirname -- "$1")" && pwd -P)" || return 1
-	local remote_hosts
-	# Offer other machines on repeat installs; their runs take a tmux layout.
-	if [ -z "${PROFILE_SETUP_LOCAL_ONLY:-}" ] && [ -t 0 ] &&
-		remote_hosts="$(bash "$repo_dir/setup_remote.sh" --select)" && [ -n "$remote_hosts" ]; then
-		unset -f profile_setup_run profile_setup_main
-		bash "$repo_dir/setup_remote.sh" "$remote_hosts"
-		return
-	fi
 	local state_home
 	local log_dir
 	local log_file
@@ -106,9 +98,6 @@ profile_setup_main() {
 	local setup_status
 	local tee_status
 	local had_pipefail=0
-	local output_tty=0
-	local terminal_rows
-	local terminal_size
 
 	case "${XDG_STATE_HOME:-}" in
 	/*) state_home="$XDG_STATE_HOME" ;;
@@ -166,20 +155,12 @@ profile_setup_main() {
 		unset -f profile_setup_run profile_setup_main
 		return 1
 	fi
-	if [ -t 9 ]; then
-		output_tty=1
-	fi
 	if set -o | grep -Eq '^pipefail[[:space:]]+on$'; then
 		had_pipefail=1
 		set +o pipefail
 	fi
 	if (
 		set +e
-		export PROFILE_SETUP_OUTPUT_TTY="$output_tty"
-		if [ "$output_tty" -eq 1 ]; then
-			export PROFILE_SETUP_PROGRESS_FD=9
-			export PROFILE_SETUP_DEFER_PROGRESS_FINISH=1
-		fi
 		profile_setup_run "$repo_dir"
 		setup_status=$?
 		printf '%s\n' "$setup_status" >|"$status_file"
@@ -188,14 +169,6 @@ profile_setup_main() {
 		tee_status=0
 	else
 		tee_status=$?
-	fi
-	if [ "$output_tty" -eq 1 ]; then
-		terminal_size="$(stty size <&9 2>/dev/null || true)"
-		terminal_rows=${terminal_size%% *}
-		case "$terminal_rows" in
-		'' | *[!0-9]* | 0) printf '\033[r\n' >&9 || true ;;
-		*) printf '\033[r\033[%d;1H\n' "$terminal_rows" >&9 || true ;;
-		esac
 	fi
 	if [ "$had_pipefail" -eq 1 ]; then
 		set -o pipefail
@@ -229,11 +202,11 @@ profile_setup_main() {
 		return 0
 	fi
 	# Start the replacement login shell only after tee has closed the log.
-	bash -l 9>&-
+	bash -l
 }
 
 if [ -n "${ZSH_VERSION:-}" ]; then
-	eval 'profile_setup_main "${(%):-%x}" 9>&1'
+	eval 'profile_setup_main "${(%):-%x}"'
 else
-	profile_setup_main "${BASH_SOURCE[0]}" 9>&1
+	profile_setup_main "${BASH_SOURCE[0]}"
 fi
