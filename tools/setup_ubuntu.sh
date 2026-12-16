@@ -269,6 +269,40 @@ install_vscode() {
 	configure_vscode
 }
 
+install_protonvpn() (
+	local package=proton-vpn-gnome-desktop
+	if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" = installed ]; then
+		log "$package is already installed, skipping installation"
+		return 0
+	fi
+	if ! apt-cache show "$package" >/dev/null 2>&1; then
+		local install_dir bootstrap checksum
+		install_dir=$(mktemp -d)
+		trap 'rm -rf "$install_dir"' EXIT
+		bootstrap="$install_dir/protonvpn-stable-release.deb"
+		curl -fsSL "https://repo.protonvpn.com/debian/dists/stable/main/binary-all/protonvpn-stable-release_1.0.10_all.deb" -o "$bootstrap"
+		checksum="c8a9fffb4ebdd63db08ce7f11c9b0ac394064ae6a210feb9ab63a0f7d8d060a7"
+		printf '%s  %s\n' "$checksum" "$bootstrap" | sha256sum -c -
+		apt_get install -y "$bootstrap"
+		apt_get update
+	fi
+	apt_get install -y "$package"
+)
+
+install_t3_code() {
+	local latest version installed_package
+	latest=$(github_latest_tag pingdotgg/t3code) || return 1
+	version="${latest#v}"
+	installed_package=$(dpkg-query -W -f='${db:Status-Status} ${Version}' t3code 2>/dev/null || true)
+	if [[ "$installed_package" == installed\ * ]] &&
+		dpkg --compare-versions "${installed_package#installed }" ge "$version"; then
+		log "T3 Code ${installed_package#installed } is already installed, skipping installation"
+		return 0
+	fi
+	log "Downloading T3 Code ${version} for ${ARCHITECTURE}"
+	github_install_deb "https://github.com/pingdotgg/t3code/releases/download/${latest}/T3-Code-${version}-${ARCHITECTURE}.deb"
+}
+
 install_1password() (
 	local install_dir
 	install_dir=$(mktemp -d)
@@ -910,6 +944,8 @@ main() {
 		install_pg_formatter
 		install_browser
 		install_vscode
+		install_protonvpn
+		install_t3_code
 		install_flatpaks
 		install_rust
 		install_foundry
